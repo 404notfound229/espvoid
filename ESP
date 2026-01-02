@@ -1,0 +1,179 @@
+--[[
+    VOID.PP ESP Module
+    GitHub: raw.githubusercontent.com/404notfound229/espvoid/main/ESP.lua
+]]
+
+local ESP = {}
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+ESP.Settings = {
+    BoxType = "2D",
+    ShowBox = false,
+    ShowHP = false,
+    ShowDistance = false,
+    ShowName = false,
+    BoxColor = Color3.fromRGB(0, 175, 255),
+    TextSize = 13,
+    Thickness = 1
+}
+
+local ESPObjects = {}
+
+local function IsOnScreen(pos)
+    local p, v = Camera:WorldToViewportPoint(pos)
+    return v, Vector2.new(p.X, p.Y), p.Z
+end
+
+local function GetBox(char)
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    local cf, sz = hrp.CFrame, Vector3.new(4, 5.5, 0)
+    local corners = {
+        cf * CFrame.new(-sz.X/2, sz.Y/2, 0),
+        cf * CFrame.new(sz.X/2, sz.Y/2, 0),
+        cf * CFrame.new(-sz.X/2, -sz.Y/2, 0),
+        cf * CFrame.new(sz.X/2, -sz.Y/2, 0)
+    }
+    local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+    for _, c in ipairs(corners) do
+        local p = Camera:WorldToViewportPoint(c.Position)
+        minX, minY = math.min(minX, p.X), math.min(minY, p.Y)
+        maxX, maxY = math.max(maxX, p.X), math.max(maxY, p.Y)
+    end
+    return {Min = Vector2.new(minX, minY), Max = Vector2.new(maxX, maxY)}
+end
+
+local function Get3D(char)
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    local cf, sz = hrp.CFrame, Vector3.new(4, 5.5, 3)
+    return {
+        cf*CFrame.new(-sz.X/2,sz.Y/2,-sz.Z/2), cf*CFrame.new(sz.X/2,sz.Y/2,-sz.Z/2),
+        cf*CFrame.new(sz.X/2,sz.Y/2,sz.Z/2), cf*CFrame.new(-sz.X/2,sz.Y/2,sz.Z/2),
+        cf*CFrame.new(-sz.X/2,-sz.Y/2,-sz.Z/2), cf*CFrame.new(sz.X/2,-sz.Y/2,-sz.Z/2),
+        cf*CFrame.new(sz.X/2,-sz.Y/2,sz.Z/2), cf*CFrame.new(-sz.X/2,-sz.Y/2,sz.Z/2)
+    }
+end
+
+local ESPClass = {}
+ESPClass.__index = ESPClass
+
+function ESPClass.new(plr)
+    local self = setmetatable({Player = plr, D = {}}, ESPClass)
+    for _, n in ipairs({"BoxTop","BoxBottom","BoxLeft","BoxRight","HealthBarBG","HealthBar"}) do
+        self.D[n] = Drawing.new("Line"); self.D[n].Visible = false; self.D[n].Thickness = 1
+    end
+    for i = 1, 8 do self.D["C"..i] = Drawing.new("Line"); self.D["C"..i].Visible = false end
+    for i = 1, 12 do self.D["L"..i] = Drawing.new("Line"); self.D["L"..i].Visible = false end
+    for _, n in ipairs({"Name","Distance","HealthText"}) do
+        self.D[n] = Drawing.new("Text")
+        self.D[n].Visible = false; self.D[n].Center = true; self.D[n].Outline = true
+        self.D[n].Size = 13; self.D[n].Font = 2
+    end
+    return self
+end
+
+function ESPClass:Hide() for _, d in pairs(self.D) do d.Visible = false end end
+
+function ESPClass:Destroy() for _, d in pairs(self.D) do d:Remove() end end
+
+function ESPClass:Update()
+    local S = ESP.Settings
+    local char = self.Player.Character
+    if not char then return self:Hide() end
+    local hum = char:FindFirstChild("Humanoid")
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hum or not hrp or hum.Health <= 0 then return self:Hide() end
+    local vis, _, depth = IsOnScreen(hrp.Position)
+    if not vis or depth < 0 then return self:Hide() end
+    local box = GetBox(char)
+    if not box then return self:Hide() end
+    
+    self:Hide()
+    local mn, mx, col = box.Min, box.Max, S.BoxColor
+    local w, h = mx.X - mn.X, mx.Y - mn.Y
+    local cs = math.clamp(math.min(w, h) / 4, 5, 20)
+    
+    if S.ShowBox and S.BoxType == "2D" then
+        self.D.BoxTop.From, self.D.BoxTop.To = mn, Vector2.new(mx.X, mn.Y)
+        self.D.BoxBottom.From, self.D.BoxBottom.To = Vector2.new(mn.X, mx.Y), mx
+        self.D.BoxLeft.From, self.D.BoxLeft.To = mn, Vector2.new(mn.X, mx.Y)
+        self.D.BoxRight.From, self.D.BoxRight.To = Vector2.new(mx.X, mn.Y), mx
+        for _, n in ipairs({"BoxTop","BoxBottom","BoxLeft","BoxRight"}) do
+            self.D[n].Color, self.D[n].Visible = col, true
+        end
+    end
+    
+    if S.ShowBox and S.BoxType == "Corners" then
+        local pts = {
+            {mn, Vector2.new(mn.X+cs,mn.Y)}, {mn, Vector2.new(mn.X,mn.Y+cs)},
+            {Vector2.new(mx.X,mn.Y), Vector2.new(mx.X-cs,mn.Y)}, {Vector2.new(mx.X,mn.Y), Vector2.new(mx.X,mn.Y+cs)},
+            {Vector2.new(mn.X,mx.Y), Vector2.new(mn.X+cs,mx.Y)}, {Vector2.new(mn.X,mx.Y), Vector2.new(mn.X,mx.Y-cs)},
+            {mx, Vector2.new(mx.X-cs,mx.Y)}, {mx, Vector2.new(mx.X,mx.Y-cs)}
+        }
+        for i, p in ipairs(pts) do
+            self.D["C"..i].From, self.D["C"..i].To = p[1], p[2]
+            self.D["C"..i].Color, self.D["C"..i].Visible = col, true
+        end
+    end
+    
+    if S.ShowBox and S.BoxType == "3D" then
+        local c3 = Get3D(char)
+        if c3 then
+            local sc, ok = {}, true
+            for i, c in ipairs(c3) do
+                local p, v = Camera:WorldToViewportPoint(c.Position)
+                sc[i] = Vector2.new(p.X, p.Y); if not v then ok = false end
+            end
+            if ok then
+                local ln = {{1,2},{2,3},{3,4},{4,1},{5,6},{6,7},{7,8},{8,5},{1,5},{2,6},{3,7},{4,8}}
+                for i, l in ipairs(ln) do
+                    self.D["L"..i].From, self.D["L"..i].To = sc[l[1]], sc[l[2]]
+                    self.D["L"..i].Color, self.D["L"..i].Visible = col, true
+                end
+            end
+        end
+    end
+    
+    if S.ShowHP then
+        local hp = hum.Health / hum.MaxHealth
+        local hc = Color3.fromRGB(255*(1-hp), 255*hp, 0)
+        self.D.HealthBarBG.From, self.D.HealthBarBG.To = Vector2.new(mn.X-6,mx.Y), Vector2.new(mn.X-6,mn.Y)
+        self.D.HealthBarBG.Color, self.D.HealthBarBG.Thickness, self.D.HealthBarBG.Visible = Color3.new(0.1,0.1,0.1), 4, true
+        self.D.HealthBar.From, self.D.HealthBar.To = Vector2.new(mn.X-6,mx.Y), Vector2.new(mn.X-6,mx.Y-h*hp)
+        self.D.HealthBar.Color, self.D.HealthBar.Thickness, self.D.HealthBar.Visible = hc, 2, true
+        if hp < 1 then
+            self.D.HealthText.Position = Vector2.new(mn.X-20, mx.Y-h*hp-6)
+            self.D.HealthText.Text, self.D.HealthText.Color, self.D.HealthText.Size = tostring(math.floor(hum.Health)), hc, 11
+            self.D.HealthText.Visible = true
+        end
+    end
+    
+    if S.ShowName then
+        self.D.Name.Position = Vector2.new((mn.X+mx.X)/2, mn.Y-16)
+        self.D.Name.Text, self.D.Name.Color, self.D.Name.Visible = self.Player.Name, col, true
+    end
+    
+    if S.ShowDistance then
+        local dist = (hrp.Position - Camera.CFrame.Position).Magnitude
+        self.D.Distance.Position = Vector2.new((mn.X+mx.X)/2, mx.Y+3)
+        self.D.Distance.Text, self.D.Distance.Color, self.D.Distance.Visible = string.format("[%dm]", math.floor(dist)), Color3.new(0.8,0.8,0.8), true
+    end
+end
+
+function ESP:Init()
+    local function add(p) if p ~= LocalPlayer then ESPObjects[p] = ESPClass.new(p) end end
+    local function rem(p) if ESPObjects[p] then ESPObjects[p]:Destroy(); ESPObjects[p] = nil end end
+    for _, p in ipairs(Players:GetPlayers()) do add(p) end
+    Players.PlayerAdded:Connect(add)
+    Players.PlayerRemoving:Connect(rem)
+    RunService.RenderStepped:Connect(function()
+        Camera = workspace.CurrentCamera
+        for _, e in pairs(ESPObjects) do e:Update() end
+    end)
+end
+
+return ESP
